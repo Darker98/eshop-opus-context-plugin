@@ -1,0 +1,176 @@
+@page "/subscriptions/mine"
+@attribute [Authorize]
+@attribute [StreamRendering]
+@inject SubscriptionsService SubscriptionsService
+
+<PageTitle>My subscriptions | AdventureWorks</PageTitle>
+<SectionContent SectionName="page-header-title">My subscriptions</SectionContent>
+
+<div class="subscriptions">
+    @if (message is not null)
+    {
+        <p class="subscriptions-message" role="status">@message</p>
+    }
+
+    @if (subscriptions is null)
+    {
+        <p>Loading...</p>
+    }
+    else if (subscriptions.Length == 0)
+    {
+        <p>You have no subscriptions yet. <a href="subscriptions/plans">Browse plans</a>.</p>
+    }
+    else
+    {
+        @foreach (var sub in subscriptions)
+        {
+            var other = OtherPlan(sub.ProductHandle);
+            var preview = previews.GetValueOrDefault(sub.SubscriptionId);
+            <div class="subscription-card">
+                <div class="subscription-head">
+                    <h2>@(sub.ProductName ?? sub.ProductHandle)</h2>
+                    <span class="state state-@sub.State">@sub.State</span>
+                </div>
+                <dl class="subscription-meta">
+                    <dt>Plan</dt><dd>@sub.ProductHandle</dd>
+                    <dt>Next billing</dt><dd>@(sub.NextAssessmentAt?.ToString("d") ?? "—")</dd>
+                    <dt>Current period ends</dt><dd>@(sub.CurrentPeriodEndsAt?.ToString("d") ?? "—")</dd>
+                </dl>
+
+                <div class="subscription-actions">
+                    @if (sub.State is "active" or "trialing")
+                    {
+                        <ActionButton Name="@($"pause-{sub.SubscriptionId}")" Label="Pause" OnAction="@(() => Lifecycle(sub.SubscriptionId, "pause", false))" />
+                        <ActionButton Name="@($"cancel-now-{sub.SubscriptionId}")" Label="Cancel now" OnAction="@(() => Lifecycle(sub.SubscriptionId, "cancel", false))" />
+                        <ActionButton Name="@($"cancel-eop-{sub.SubscriptionId}")" Label="Cancel at period end" OnAction="@(() => Lifecycle(sub.SubscriptionId, "cancel", true))" />
+                    }
+                    @if (sub.State is "on_hold" or "paused" or "suspended")
+                    {
+                        <ActionButton Name="@($"resume-{sub.SubscriptionId}")" Label="Resume" OnAction="@(() => Lifecycle(sub.SubscriptionId, "resume", false))" />
+                    }
+                    @if (sub.State is "canceled" or "cancelled")
+                    {
+                        <ActionButton Name="@($"reactivate-{sub.SubscriptionId}")" Label="Reactivate" OnAction="@(() => Lifecycle(sub.SubscriptionId, "reactivate", false))" />
+                    }
+                </div>
+
+                @if (other is { } target && sub.State is "active" or "trialing")
+                {
+                    <div class="subscription-planchange">
+                        <h3>Change plan</h3>
+                        @* Form names are stable across requests (static SSR rebuilds the page on every POST),
+                           so all three actions are always present and map correctly. Preview is informational. *@
+                        @if (preview is not null)
+                        {
+                            <p class="preview">
+                                Switching to <strong>@preview.TargetProductHandle</strong> now would charge
+                                <strong>$@preview.Charge.ToString("0.00")</strong>
+                                (prorated adjustment $@preview.ProratedAdjustment.ToString("0.00"),
+                                credit $@preview.CreditApplied.ToString("0.00")).
+                            </p>
+                        }
+                        <ActionButton Name="@($"preview-{sub.SubscriptionId}")" Label="@($"Preview switch to {target}")"
+                            OnAction="@(() => Preview(sub.SubscriptionId, target))" />
+                        <ActionButton Name="@($"switchnow-{sub.SubscriptionId}")" Label="@($"Switch to {target} now")"
+                            OnAction="@(() => ChangePlan(sub.SubscriptionId, target, preview?.ChargeInCents))" />
+                        <ActionButton Name="@($"renewal-{sub.SubscriptionId}")" Label="@($"Switch to {target} at renewal")"
+                            OnAction="@(() => ChangePlanAtRenewal(sub.SubscriptionId, target))" />
+                    </div>
+                }
+
+                <div class="subscription-usage">
+                    <h3>Pay-as-you-go usage (API Calls)</h3>
+                    @if (usageTotals.TryGetValue(sub.SubscriptionId, out var total))
+                    {
+                        <p>Period-to-date: <strong>@total.Quantity</strong> units. @total.Note</p>
+                    }
+                    <ActionButton Name="@($"usage1-{sub.SubscriptionId}")" Label="Report 1 unit" OnAction="() => RecordUsage(sub.SubscriptionId, 1)" />
+                    <ActionButton Name="@($"usage10-{sub.SubscriptionId}")" Label="Report 10 units" OnAction="() => RecordUsage(sub.SubscriptionId, 10)" />
+                    <ActionButton Name="@($"usageview-{sub.SubscriptionId}")" Label="Refresh total" OnAction="() => ViewUsage(sub.SubscriptionId)" />
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private SubscriptionRecord[]? subscriptions;
+    private PlanRecord[]? plans;
+    private string? message;
+    private readonly Dictionary<long, ProrationPreviewRecord> previews = new();
+    private readonly Dictionary<long, UsageTotalRecord> usageTotals = new();
+
+    protected override Task OnInitializedAsync() => Reload();
+
+    private async Task Reload()
+    {
+        try
+        {
+            plans ??= await SubscriptionsService.GetPlans();
+            subscriptions = await SubscriptionsService.GetMine();
+        }
+        catch (Exception ex)
+        {
+            message = $"Could not load subscriptions: {ex.Message}";
+        }
+    }
+
+    private string? OtherPlan(string current)
+        => plans?.FirstOrDefault(p => !string.Equals(p.Handle, current, StringComparison.OrdinalIgnoreCase))?.Handle;
+
+    private async Task Lifecycle(long id, string action, bool eop)
+    {
+        try
+        {
+            var result = await SubscriptionsService.Lifecycle(id, action, eop, reason: null);
+            message = $"{action}: {result?.OldState} → {result?.NewState}.";
+            await Reload();
+        }
+        catch (Exception ex) { message = $"Action failed: {ex.Message}"; }
+    }
+
+    private async Task Preview(long id, string target)
+    {
+        try { previews[id] = (await SubscriptionsService.PreviewPlanChange(id, target))!; }
+        catch (Exception ex) { message = $"Preview failed: {ex.Message}"; }
+    }
+
+    private async Task ChangePlan(long id, string target, long? expectedChargeInCents)
+    {
+        try
+        {
+            var result = await SubscriptionsService.ChangePlan(id, target, prorateNow: true, expectedChargeInCents);
+            previews.Remove(id);
+            message = $"Plan changed to {result?.ProductHandle}.";
+            await Reload();
+        }
+        catch (Exception ex) { message = $"Plan change failed: {ex.Message}"; }
+    }
+
+    private async Task ChangePlanAtRenewal(long id, string target)
+    {
+        try
+        {
+            await SubscriptionsService.ChangePlan(id, target, prorateNow: false, expectedChargeInCents: null);
+            message = $"Scheduled switch to {target} at next renewal.";
+            await Reload();
+        }
+        catch (Exception ex) { message = $"Plan change failed: {ex.Message}"; }
+    }
+
+    private async Task RecordUsage(long id, decimal quantity)
+    {
+        try
+        {
+            usageTotals[id] = (await SubscriptionsService.RecordUsage(id, quantity, $"Reported {quantity} via storefront"))!;
+            message = $"Recorded {quantity} unit(s).";
+        }
+        catch (Exception ex) { message = $"Usage recording failed: {ex.Message}"; }
+    }
+
+    private async Task ViewUsage(long id)
+    {
+        try { usageTotals[id] = (await SubscriptionsService.GetUsage(id))!; }
+        catch (Exception ex) { message = $"Could not read usage: {ex.Message}"; }
+    }
+}

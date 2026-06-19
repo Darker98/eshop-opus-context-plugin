@@ -1,0 +1,88 @@
+@page "/subscriptions/plans"
+@using Microsoft.AspNetCore.Components.Authorization
+@attribute [StreamRendering]
+@inject SubscriptionsService SubscriptionsService
+@inject NavigationManager Nav
+
+<PageTitle>Plans | AdventureWorks</PageTitle>
+<SectionContent SectionName="page-header-title">Subscription plans</SectionContent>
+<SectionContent SectionName="page-header-subtitle">Choose a recurring plan that fits you.</SectionContent>
+
+<div class="plans">
+    @if (errorMessage is not null)
+    {
+        <p class="plans-error" role="alert">@errorMessage</p>
+    }
+
+    @if (plans is null)
+    {
+        <p>Loading...</p>
+    }
+    else if (plans.Length == 0)
+    {
+        <p>No plans are currently available.</p>
+    }
+    else
+    {
+        <div class="plans-grid">
+            @foreach (var plan in plans)
+            {
+                <div class="plan-card">
+                    <h2>@plan.Name</h2>
+                    <p class="plan-price">$@plan.Price.ToString("0.00") <span>/ @plan.Interval</span></p>
+                    @if (!string.IsNullOrWhiteSpace(plan.Description))
+                    {
+                        <p class="plan-desc">@plan.Description</p>
+                    }
+                    <AuthorizeView>
+                        <Authorized>
+                            <form method="post" @formname="@($"subscribe-{plan.Handle}")" @onsubmit="() => Subscribe(plan.Handle)">
+                                <AntiforgeryToken />
+                                <button type="submit" class="btn btn-primary" disabled="@plan.RequiresPaymentMethod">
+                                    @(plan.RequiresPaymentMethod ? "Payment method required" : "Subscribe")
+                                </button>
+                            </form>
+                        </Authorized>
+                        <NotAuthorized>
+                            <a class="btn btn-primary" href="@Pages.User.LogIn.Url(Nav)">Sign in to subscribe</a>
+                        </NotAuthorized>
+                    </AuthorizeView>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private PlanRecord[]? plans;
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            plans = await SubscriptionsService.GetPlans();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Could not load plans: {ex.Message}";
+        }
+    }
+
+    private async Task Subscribe(string handle)
+    {
+        try
+        {
+            await SubscriptionsService.Subscribe(handle);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Could not subscribe: {ex.Message}";
+            return;
+        }
+
+        // Outside the try: in static SSR, NavigateTo signals the redirect by throwing
+        // NavigationException, which must be allowed to propagate (not caught as an error).
+        Nav.NavigateTo("subscriptions/mine");
+    }
+}

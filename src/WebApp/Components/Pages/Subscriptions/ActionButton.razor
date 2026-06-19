@@ -1,0 +1,12 @@
+@* A single SSR post form with a unique form name, so each action on the management page submits
+   independently and its handler runs within an authenticated request (token forwarding works). *@
+<form method="post" @formname="@Name" @onsubmit="OnAction" class="action-form">
+    <AntiforgeryToken />
+    <button type="submit" class="btn">@Label</button>
+</form>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = default!;
+    [Parameter, EditorRequired] public string Label { get; set; } = default!;
+    [Parameter] public EventCallback OnAction { get; set; }
+}

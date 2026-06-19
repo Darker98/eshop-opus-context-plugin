@@ -1,0 +1,16 @@
+global using Asp.Versioning;
+global using Asp.Versioning.Conventions;
+global using eShop.EventBus.Abstractions;
+global using eShop.EventBus.Events;
+global using eShop.IntegrationEventLogEF;
+global using eShop.IntegrationEventLogEF.Services;
+global using eShop.IntegrationEventLogEF.Utilities;
+global using eShop.ServiceDefaults;
+global using eShop.Subscriptions.API;
+global using eShop.Subscriptions.API.Infrastructure;
+global using eShop.Subscriptions.API.IntegrationEvents;
+global using eShop.Subscriptions.API.IntegrationEvents.Events;
+global using eShop.Subscriptions.API.Model;
+global using eShop.Subscriptions.API.Services;
+global using Microsoft.EntityFrameworkCore;
+global using Microsoft.Extensions.Options;
